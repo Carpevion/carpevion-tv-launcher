@@ -51,3 +51,6 @@ This is a feature-oriented benchmark, not a measured popularity or performance r
 
 ## Platform constraints
 Android TV firmware determines Home key, HDMI/CEC, dream availability and content integrations. The launcher cannot clear other apps' data/caches, uninstall system bloatware or guarantee additional free RAM without privileged access. No promise of ad removal inside other apps.
+
+
+Integration note: 1.0.2 source is the baseline. Build 4 retains region-aware weather, media-session lifecycle, safe file opening, and emulator regression checks. Lite disables home weather requests; refresh on resume/manual app refresh is retained.
