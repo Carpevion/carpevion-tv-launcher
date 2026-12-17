@@ -2,7 +2,7 @@
 
 A lightweight, minimalist, customizable Android TV / Google TV home launcher by **Balamuraleekrishna C.M.**
 
-> The Android TV launcher is available as source and through [GitHub Releases](https://github.com/BalamuraleekrishnaCM/Nexora-TV-Launcher/releases).
+> The Android TV launcher is available as source and through [GitHub Releases](https://github.com/Carpevion/carpevion-tv-launcher/releases).
 
 ## Vision
 
@@ -85,7 +85,7 @@ This is a target structure, not a claim that these modules already exist.
 
 Use Android SDK 35, JDK 17 and Gradle 8.9. See [build and test instructions](README-BUILD.md).
 
-1. Clone: `git clone https://github.com/BalamuraleekrishnaCM/Nexora-TV-Launcher.git`
+1. Clone: `git clone https://github.com/Carpevion/carpevion-tv-launcher.git`
 2. Open in Android Studio and sync Gradle.
 3. Build the debug APK and test on an Android TV emulator.
 4. Install on a Xiaomi TV using ADB and test remote focus/navigation.
