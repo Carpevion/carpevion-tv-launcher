@@ -82,6 +82,15 @@ internal class MediaSessions(private val context: Context) : DefaultLifecycleObs
         playback = active?.playbackState
     }
 
+    fun dispatchKey(code: Int): Boolean {
+        val session = active ?: return false
+        return runCatching {
+            val down = session.dispatchMediaButtonEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, code))
+            val up = session.dispatchMediaButtonEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, code))
+            down || up
+        }.getOrDefault(false)
+    }
+
     fun control(action: Long, fallback: () -> Unit) {
         val session = active
         if (session == null) {
@@ -97,7 +106,7 @@ internal class MediaSessions(private val context: Context) : DefaultLifecycleObs
                 actions and PlaybackState.ACTION_PAUSE != 0L -> controls.pause()
             action == PlaybackState.ACTION_PLAY_PAUSE && playback?.state != PlaybackState.STATE_PLAYING &&
                 actions and PlaybackState.ACTION_PLAY != 0L -> controls.play()
-            action == PlaybackState.ACTION_PLAY_PAUSE && actions and action != 0L -> fallback()
+            else -> fallback()
         }
     }
 }

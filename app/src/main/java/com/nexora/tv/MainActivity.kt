@@ -247,6 +247,7 @@ class MainActivity : ComponentActivity() {
     }
 
     fun mediaKey(code: Int) {
+        if (mediaSessions.dispatchKey(code)) return
         val audio = getSystemService(AUDIO_SERVICE) as AudioManager
         audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
         audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
@@ -314,6 +315,7 @@ fun LauncherScreen(activity: MainActivity) {
     }
     var cityDraft by remember { mutableStateOf(city) }
     var weatherRefresh by remember { mutableIntStateOf(0) }
+    var consumedWeatherRefresh by remember { mutableIntStateOf(0) }
     val apps = activity.apps
     var favorites by remember {
         mutableStateOf(prefs.getString("favorites", "")!!.split("|").filter { it.isNotBlank() })
@@ -362,9 +364,11 @@ fun LauncherScreen(activity: MainActivity) {
         val key = "weather_v2_" + city.lowercase(Locale.ROOT)
         val cached = prefs.getString(key, null)?.let { runCatching { Weather.fromJson(it) }.getOrNull() }
         weather = cached
-        val age = System.currentTimeMillis() - prefs.getLong("${key}_time", 0L)
+        val lastFetch = prefs.getLong("${key}_time", 0L)
+        val force = weatherRefresh != consumedWeatherRefresh
+        consumedWeatherRefresh = weatherRefresh
         weatherStatus = ""
-        if (cached != null && age in 0 until 1_800_000L) return@LaunchedEffect
+        if (cached != null && WeatherCache.canReuse(city, city, cached.toJson(), lastFetch, System.currentTimeMillis(), force)) return@LaunchedEffect
         weatherStatus = if (cached == null) "Fetching weather" else "Cached weather"
         val result = withContext(Dispatchers.IO) {
             try {
