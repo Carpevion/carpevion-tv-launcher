@@ -110,3 +110,7 @@ Issues and pull requests are welcome once the initial source is available. Pleas
 [MIT](LICENSE).
 
 **Maintainer:** [BalamuraleekrishnaCM](https://github.com/BalamuraleekrishnaCM)
+
+## 1.1.0 beta preview
+
+Lite, Pro and Ultra are free local presets; legacy Balanced and Premium preferences migrate. Search installed apps, refresh hardware inputs and use the inherited 1.0.2 weather, media, wallpaper and device compatibility fixes. Physical TV QA and production signing remain pending. [Mode and release roadmap](docs/FREE_MODES_AND_COMPETITORS.md).

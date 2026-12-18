@@ -115,6 +115,7 @@ private val muted = Color(0xFFBBC5DB)
 private val LocalPanel = compositionLocalOf { panel }
 private val LocalCompact = compositionLocalOf { false }
 private val LocalLite = compositionLocalOf { false }
+private val LocalMode = compositionLocalOf { "pro" }
 private val LocalAccent = compositionLocalOf { neonBlue }
 
 class MainActivity : ComponentActivity() {
@@ -247,6 +248,7 @@ class MainActivity : ComponentActivity() {
     }
 
     fun mediaKey(code: Int) {
+        if (mediaSessions.dispatchKey(code)) return
         val audio = getSystemService(AUDIO_SERVICE) as AudioManager
         audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
         audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
@@ -294,7 +296,7 @@ private suspend fun decodeArtwork(activity: Activity, uri: Uri?, limit: Int): Im
 fun LauncherScreen(activity: MainActivity) {
     val prefs = remember { activity.getSharedPreferences("nexora", Activity.MODE_PRIVATE) }
     var page by rememberSaveable { mutableStateOf("Home") }
-    var uiMode by remember { mutableStateOf(prefs.getString("ui_mode", "premium") ?: "premium") }
+    var uiMode by remember { mutableStateOf(normalizeLauncherMode(prefs.getString("ui_mode", null))) }
     var showWeather by remember { mutableStateOf(prefs.getBoolean("weather", true)) }
     var showCalendar by remember { mutableStateOf(prefs.getBoolean("calendar", true)) }
     var showMedia by remember { mutableStateOf(prefs.getBoolean("media", true)) }
@@ -314,6 +316,7 @@ fun LauncherScreen(activity: MainActivity) {
     }
     var cityDraft by remember { mutableStateOf(city) }
     var weatherRefresh by remember { mutableIntStateOf(0) }
+    var consumedWeatherRefresh by remember { mutableIntStateOf(0) }
     val apps = activity.apps
     var favorites by remember {
         mutableStateOf(prefs.getString("favorites", "")!!.split("|").filter { it.isNotBlank() })
@@ -343,7 +346,7 @@ fun LauncherScreen(activity: MainActivity) {
     }
     val activePanel = when (uiMode) {
         "lite" -> Color(0xFF1A263C)
-        "balanced" -> panel.copy(alpha = (opacity + 12).coerceAtMost(95) / 100f)
+        "pro" -> panel.copy(alpha = (opacity + 12).coerceAtMost(95) / 100f)
         else -> panel.copy(alpha = opacity / 100f)
     }
     val activeAccent = if (uiMode == "lite") Color(0xFFB8CCEF) else neonBlue
@@ -357,14 +360,16 @@ fun LauncherScreen(activity: MainActivity) {
             delay(30_000)
         }
     }
-    LaunchedEffect(started, showWeather, city, weatherRefresh, tick / 60) {
-        if (!started || !showWeather) return@LaunchedEffect
+    LaunchedEffect(started, showWeather, city, weatherRefresh, tick / 60, uiMode) {
+        if (!started || !showWeather || uiMode == "lite") return@LaunchedEffect
         val key = "weather_v2_" + city.lowercase(Locale.ROOT)
         val cached = prefs.getString(key, null)?.let { runCatching { Weather.fromJson(it) }.getOrNull() }
         weather = cached
-        val age = System.currentTimeMillis() - prefs.getLong("${key}_time", 0L)
+        val lastFetch = prefs.getLong("${key}_time", 0L)
+        val force = weatherRefresh != consumedWeatherRefresh
+        consumedWeatherRefresh = weatherRefresh
         weatherStatus = ""
-        if (cached != null && age in 0 until 1_800_000L) return@LaunchedEffect
+        if (cached != null && WeatherCache.canReuse(city, city, cached.toJson(), lastFetch, System.currentTimeMillis(), force)) return@LaunchedEffect
         weatherStatus = if (cached == null) "Fetching weather" else "Cached weather"
         val result = withContext(Dispatchers.IO) {
             try {
@@ -401,7 +406,8 @@ fun LauncherScreen(activity: MainActivity) {
             LocalPanel provides activePanel,
             LocalAccent provides activeAccent,
             LocalCompact provides compact,
-            LocalLite provides (uiMode == "lite")
+            LocalLite provides (uiMode == "lite"),
+            LocalMode provides uiMode
         ) {
             if (customWallpaper == null && uiMode != "lite") MountainBackdrop(activePalette)
             customWallpaper?.let {
@@ -425,10 +431,10 @@ fun LauncherScreen(activity: MainActivity) {
                         weatherStatus = weatherStatus,
                         apps = apps,
                         favorites = favorites,
-                        showWeather = showWeather,
-                        showCalendar = showCalendar,
-                        showNetwork = showNetwork,
-                        showMedia = showMedia,
+                        showWeather = showWeather && uiMode != "lite",
+                        showCalendar = showCalendar && uiMode != "lite",
+                        showNetwork = showNetwork && uiMode != "lite",
+                        showMedia = showMedia && uiMode != "lite",
                         rowOrder = rowOrder,
                         onToggleFavorite = { packageName ->
                             favorites = if (favorites.contains(packageName)) {
@@ -626,7 +632,8 @@ private fun HomePage(
     onPage: (String) -> Unit
 ) {
     val compact = LocalCompact.current
-    Row(Modifier.fillMaxWidth().height(if (compact) 142.dp else 170.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    if (LocalLite.current) Text(clock.format(DateTimeFormatter.ofPattern("h:mm a · EEE, d MMM")), color = white, fontSize = 28.sp)
+    else Row(Modifier.fillMaxWidth().height(if (compact) 142.dp else 170.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         ClockCard(Modifier.weight(1f), clock)
         if (showWeather) WeatherCard(Modifier.weight(1f), weather, city, weatherStatus)
         if (showNetwork && !compact) NetworkCard(Modifier.weight(.72f), networkLabel(activity))
@@ -840,7 +847,8 @@ private data class InputShortcut(
 
 @Composable
 private fun InputRow(activity: MainActivity) {
-    val inputs = remember(activity) {
+    var inputRefresh by remember { mutableIntStateOf(0) }
+    val inputs = remember(activity, inputRefresh) {
         val detected = activity.tvInputs().filter { it.isPassthroughInput }.map { input ->
             val custom = input.loadCustomLabel(activity)?.toString()
             val label = custom?.takeIf { it.isNotBlank() } ?: input.loadLabel(activity).toString()
@@ -856,7 +864,8 @@ private fun InputRow(activity: MainActivity) {
                 InputShortcut("usb", "↯", "USB Media", "Open a media file", activity::browseUsb),
                 InputShortcut("cast", "◩", "Screen Cast", "Device casting settings") {
                     activity.openIntent(Intent(Settings.ACTION_CAST_SETTINGS), "Casting settings are unavailable.")
-                }
+                },
+                InputShortcut("refresh", "↻", "Refresh inputs", "Rescan hardware sources") { inputRefresh++ }
             )
     }
     LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -881,13 +890,13 @@ private fun MediaBar(activity: MainActivity) {
     val details = sessions.metadata
     val description = details?.description
     val title = description?.title ?: details?.getString(MediaMetadata.METADATA_KEY_TITLE)
-    val artist = details?.getString(MediaMetadata.METADATA_KEY_ARTIST) ?: description?.subtitle
+    val artist = details?.getString(MediaMetadata.METADATA_KEY_ARTIST) ?: details?.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST) ?: description?.subtitle
     val artworkUri = description?.iconUri
     var loadedArtwork by remember(artworkUri) { mutableStateOf<ImageBitmap?>(null) }
     LaunchedEffect(artworkUri) {
         loadedArtwork = decodeArtwork(activity, artworkUri, 256)
     }
-    val artwork = remember(description) { description?.iconBitmap?.asImageBitmap() } ?: loadedArtwork
+    val artwork = remember(description, details) { (description?.iconBitmap ?: details?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART) ?: details?.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON))?.asImageBitmap() } ?: loadedArtwork
     val playing = sessions.playback?.state == PlaybackState.STATE_PLAYING
     val compact = LocalCompact.current
     Row(
@@ -945,9 +954,12 @@ private fun AppsPage(
 ) {
     PageTitle("Installed TV Apps", "Long-press OK to add or remove a favorite")
     ActionTile("↻", "Refresh app list", "Scan for newly installed apps", onRefresh)
-    if (apps.isEmpty()) Text("No launchable apps found.", color = muted)
+    var query by rememberSaveable { mutableStateOf("") }
+    androidx.compose.material3.OutlinedTextField(value = query, onValueChange = { query = it.take(100) }, label = { Text("Search apps") }, singleLine = true)
+    val filtered = apps.filter { matchesLauncherApp(it.name, it.packageName, query) }
+    if (filtered.isEmpty()) Text("No matching apps.", color = muted)
     val columns = if (LocalCompact.current) 3 else 5
-    apps.chunked(columns).forEach { row ->
+    filtered.chunked(columns).forEach { row ->
         LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             items(row, key = { it.packageName }) { app ->
                 AppTile(app, favorites.contains(app.packageName), { activity.openApp(app.packageName) }) {
@@ -1097,7 +1109,7 @@ private fun SettingsPage(
     PageTitle("Appearance & Preferences", "Saved locally on this Android TV")
     SectionTitle("Performance mode")
     Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-        listOf("lite", "balanced", "premium").forEach { mode ->
+        listOf("lite", "pro", "ultra").forEach { mode ->
             FocusSurface(
                 Modifier.width(190.dp).height(76.dp),
                 selected = uiMode == mode,
@@ -1108,7 +1120,7 @@ private fun SettingsPage(
         }
     }
     Text(
-        "Lite uses opaque cards. Balanced and Premium use layered gradients without real-time blur.",
+        "All modes are free. Lite reduces home widgets and effects; Pro uses translucent cards; Ultra adds focus effects. Real-time blur is not implemented.",
         color = muted,
         fontSize = 13.sp
     )
@@ -1199,6 +1211,7 @@ private fun FocusSurface(
 ) {
     var focused by remember { mutableStateOf(false) }
     val lite = LocalLite.current
+    val ultra = LocalMode.current == "ultra"
     val shape = if (circular) RoundedCornerShape(50) else RoundedCornerShape(18.dp)
     val fill = if (focused || selected) {
         Brush.linearGradient(listOf(Color(0xD5345897), Color(0xCF2A3D75), Color(0xC76B3E86)))
@@ -1208,14 +1221,14 @@ private fun FocusSurface(
     Box(
         modifier
             .graphicsLayer {
-                scaleX = if (focused && !lite) 1.035f else 1f
-                scaleY = if (focused && !lite) 1.035f else 1f
+                scaleX = if (focused && ultra) 1.035f else 1f
+                scaleY = if (focused && ultra) 1.035f else 1f
             }
-            .shadow(if (focused && !lite) 10.dp else 0.dp, shape, clip = false)
+            .shadow(if (focused && ultra) 10.dp else 0.dp, shape, clip = false)
             .onFocusChanged { focused = it.isFocused }
             .clip(shape)
             .background(fill)
-            .background(Brush.linearGradient(listOf(Color.White.copy(alpha = .06f), Color.Transparent)))
+            .background(Brush.linearGradient(listOf(Color.White.copy(alpha = if (lite) 0f else .06f), Color.Transparent)))
             .border(
                 width = if (focused) 3.dp else 1.dp,
                 color = if (focused) Color(0xFFB8D4FF) else panelEdge.copy(alpha = .85f),
